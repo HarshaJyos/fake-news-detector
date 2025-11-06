@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Fake News Detector</title>
+  <style>
+    body{font-family:Arial;background:#f9f9fb;margin:0;padding:2rem;}
+    .box{max-width:800px;margin:auto;background:#fff;padding:2rem;border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,.1);}
+    h1{margin-top:0;color:#1a1a1a;}
+    textarea{width:100%;height:180px;padding:1rem;font-size:1rem;border:1px solid #ddd;border-radius:8px;resize:vertical;}
+    button{margin-top:1rem;padding:.9rem 2rem;background:#0066cc;color:#fff;border:none;border-radius:8px;font-size:1rem;cursor:pointer;}
+    button:hover{background:#0055aa;}
+    #out{margin-top:1.5rem;padding:1rem;font-size:1.3rem;font-weight:bold;border-radius:8px;}
+    .fake{background:#ffebee;color:#c62828;}
+    .real{background:#e8f5e9;color:#2e7d32;}
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>Fake News Detector</h1>
+    <textarea id="txt" placeholder="Paste article text here..."></textarea><br>
+    <button onclick="predict()">Detect</button>
+    <div id="out">Loading model...</div>
+  </div>
+
+  <script>
+    let vocab = {}, idf = [], model = null;
+
+    Promise.all([
+      fetch('vocab2.json').then(r => r.json()),
+      fetch('model2.json').then(r => r.json())
+    ]).then(([vi, m]) => {
+      vocab = vi.vocab;
+      idf = vi.idf;
+      model = m;
+      document.getElementById('out').textContent = `Ready! Model: ${model.n_estimators} trees`;
+    }).catch(e => {
+      console.error(e);
+      alert('Failed to load model files');
+    });
+
+    const clean = text => text
+      .toLowerCase()
+      .replace(/\[.*?\]/g, '')
+      .replace(/\\w/g, ' ')
+      .replace(/https?:\/\/\S+|www\.\S+/g, '')
+      .replace(/<.*?>/g, '')
+      .replace(/[^\w\s]/g, '')
+      .replace(/\n/g, '')
+      .replace(/\w*\d\w*/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const tfidfVector = text => {
+      const words = clean(text).split(' ');
+      const tf = {};
+      words.forEach(w => tf[w] = (tf[w] || 0) + 1);
+      const len = words.length || 1;
+      const vec = new Array(idf.length).fill(0);
+      for (const [word, idxStr] of Object.entries(vocab)) {
+        const idx = parseInt(idxStr);
+        const f = tf[word] || 0;
+        if (f > 0) vec[idx] = (f / len) * idf[idx];
+      }
+      return vec;
+    };
+
+    const predictTree = (vec, node) => {
+      if (node.leaf) {
+        const [fake, real] = node.value;
+        return real > fake ? 1 : 0;
+      }
+      const val = vec[node.feature] || 0;
+      return val <= node.threshold
+        ? predictTree(vec, node.left)
+        : predictTree(vec, node.right);
+    };
+
+    const predict = () => {
+      if (!model) return alert('Model not loaded');
+      const text = document.getElementById('txt').value.trim();
+      if (!text) return alert('Enter text');
+      
+      const vec = tfidfVector(text);
+      let score = 0;
+      model.trees.forEach(tree => {
+        const pred = predictTree(vec, tree);
+        score += pred === 1 ? model.learning_rate : -model.learning_rate;
+      });
+      
+      const label = score > 0 ? 1 : 0;
+      const out = document.getElementById('out');
+       out.textContent = label === 1 ? 'Fake News' : 'Not Fake News';
+      out.className = label === 1 ? 'fake' : 'real';
+    };
+  </script>
+</body>
+</html>
+
